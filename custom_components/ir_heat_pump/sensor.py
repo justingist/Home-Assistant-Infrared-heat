@@ -20,7 +20,6 @@ from .const import LABEL_COOL, LABEL_HEAT, LABEL_OFF
 from .controller import HeatPumpController
 from .entity import HeatPumpEntity
 
-RATE_UNIT = "°C/h"
 
 
 async def async_setup_entry(
@@ -57,15 +56,18 @@ class TimeToTargetSensor(HeatPumpEntity, SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         c = self.controller
         label = c.active_label
+        setpoint_c = c.target_setpoint_c
         attrs: dict[str, Any] = {
             "direction": label,
-            "target": c.target_setpoint,
+            "target": _round(c.from_c(setpoint_c)),
+            "temperature_unit": c.display_unit,
             "doors_open": c.open_doors,
         }
-        if label and c.target_setpoint is not None:
-            _, est = c.estimate_minutes(label, c.target_setpoint)
+        if label and setpoint_c is not None:
+            _, est = c.estimate_minutes(label, setpoint_c)
             attrs.update(est.as_dict())
-            if c.target_setpoint is not None and c.room_temperature is not None:
+            attrs["rate"] = round(c.rate_from_c(est.rate), 3)
+            if c.room_temperature_c is not None:
                 attrs["reachable"] = self.native_value is not None
         if c.learner.session:
             attrs["session_started"] = dt_util.utc_from_timestamp(
@@ -93,7 +95,8 @@ class TargetEtaSensor(HeatPumpEntity, SensorEntity):
 
 
 class RateSensor(HeatPumpEntity, SensorEntity):
-    _attr_native_unit_of_measurement = RATE_UNIT
+    """Learned rate, in HA's temperature unit per hour (°C/h or °F/h)."""
+
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_suggested_display_precision = 2
 
@@ -101,11 +104,12 @@ class RateSensor(HeatPumpEntity, SensorEntity):
         super().__init__(c, f"rate_{label}", name)
         self._label = label
         self._attr_icon = icon
+        self._attr_native_unit_of_measurement = f"{c.display_unit}/h"
 
     @property
     def native_value(self) -> float | None:
         est = self.controller.estimate_rate(self._label, doors_open=False)
-        return None if est.samples == 0 else round(est.rate, 3)
+        return None if est.samples == 0 else round(self.controller.rate_from_c(est.rate), 3)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -116,11 +120,13 @@ class RateSensor(HeatPumpEntity, SensorEntity):
             "samples": closed.samples,
             "method": closed.method,
             "confidence": closed.confidence,
-            "rate_with_door_open": None if opened.samples == 0 else round(opened.rate, 3),
+            "rate_with_door_open": None
+            if opened.samples == 0
+            else round(c.rate_from_c(opened.rate), 3),
             "samples_with_door_open": opened.samples,
         }
         if closed.samples and opened.samples:
-            attrs["door_open_effect"] = round(opened.rate - closed.rate, 3)
+            attrs["door_open_effect"] = round(c.rate_from_c(opened.rate - closed.rate), 3)
         return attrs
 
 
@@ -142,12 +148,21 @@ class LastSessionSensor(HeatPumpEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        session = self.controller.last_session
+        c = self.controller
+        session = c.last_session
         if session is None:
             return {}
         attrs = {
             k: v for k, v in session.items() if k not in ("start", "end")
         }
+        # Sessions are stored in °C; show them in HA's unit.
+        for key in ("start_temp", "end_temp", "target"):
+            attrs[key] = _round(c.from_c(session.get(key)))
+        if session.get("kwh_per_degree") is not None:
+            attrs["kwh_per_degree"] = round(
+                session["kwh_per_degree"] / c.rate_from_c(1.0), 3
+            )
+        attrs["temperature_unit"] = c.display_unit
         attrs["started"] = dt_util.utc_from_timestamp(session["start"]).isoformat()
         attrs["ended"] = dt_util.utc_from_timestamp(session["end"]).isoformat()
         attrs["history"] = [
@@ -156,15 +171,15 @@ class LastSessionSensor(HeatPumpEntity, SensorEntity):
                     "%Y-%m-%d %H:%M"
                 ),
                 "mode": s["mode"],
-                "from": s["start_temp"],
-                "to": s["target"],
+                "from": _round(c.from_c(s["start_temp"])),
+                "to": _round(c.from_c(s["target"])),
                 "minutes": s["minutes"],
                 "predicted": s["predicted_min"],
                 "outcome": s["outcome"],
                 "kwh": s["energy_kwh"],
                 "door_open_min": s["door_open_min"],
             }
-            for s in reversed(self.controller.learner.sessions[-10:])
+            for s in reversed(c.learner.sessions[-10:])
         ]
         return attrs
 
@@ -188,3 +203,7 @@ class LearningStatusSensor(HeatPumpEntity, SensorEntity):
             "sessions": len(c.learner.sessions),
             "ir_mismatches": c.mismatch_count,
         }
+
+
+def _round(value: float | None, digits: int = 1) -> float | None:
+    return None if value is None else round(value, digits)

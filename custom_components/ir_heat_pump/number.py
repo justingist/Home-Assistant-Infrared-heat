@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from homeassistant.components.number import NumberEntity, NumberMode
+from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
@@ -29,6 +29,7 @@ class SyncSetpoint(HeatPumpEntity, NumberEntity):
     _attr_entity_category = EntityCategory.CONFIG
     _attr_mode = NumberMode.BOX
     _attr_icon = "mdi:thermometer-check"
+    _attr_device_class = NumberDeviceClass.TEMPERATURE
 
     def __init__(self, c: HeatPumpController, mode: str | None) -> None:
         label = mode.replace("_", " ") if mode else ""
@@ -38,7 +39,8 @@ class SyncSetpoint(HeatPumpEntity, NumberEntity):
         self._attr_native_min_value = c.model.min_temp
         self._attr_native_max_value = c.model.max_temp
         self._attr_native_step = c.model.step
-        self._attr_native_unit_of_measurement = c.hass.config.units.temperature_unit
+        # Setpoints are in the heat pump's unit; HA converts for display.
+        self._attr_native_unit_of_measurement = c.unit
 
     def _sp_mode(self) -> str:
         if self._mode:

@@ -58,13 +58,14 @@
     "step": {
       "init": {
         "title": "How the unit reacts to the remote",
-        "description": "Mode order: the modes the MODE button steps through, in order (cool, heat, dry, fan_only, auto). Fan order: the speeds the SPEED button steps through (e.g. low, medium, high or auto, low, high).",
+        "description": "Mode order: the modes the MODE button steps through, in order (cool, heat, dry, fan_only, auto). Fan order: the speeds the SPEED button steps through (e.g. low, medium, high or auto, low, high). Temperature unit: the unit the heat pump's own display uses (setpoint range and step are in it). Switching it converts an unchanged range.",
         "data": {
           "mode_order": "Mode button order",
           "fan_order": "Fan speed button order",
           "setpoint_modes": "Modes that have a temperature setpoint",
           "no_fan_control_modes": "Modes where the speed button does nothing",
           "per_mode_setpoint": "Unit remembers a separate setpoint per mode",
+          "temperature_unit": "Temperature unit shown on the heat pump",
           "min_temp": "Minimum setpoint",
           "max_temp": "Maximum setpoint",
           "temp_step": "Setpoint step per button press",

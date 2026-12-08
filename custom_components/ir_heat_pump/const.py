@@ -65,6 +65,16 @@ OPT_AUTO_CORRECT: Final = "auto_correct_power"
 OPT_MISMATCH_DURATION: Final = "mismatch_duration"
 OPT_SLEEP_RESET_ON_OFF: Final = "sleep_resets_on_power_off"
 OPT_BUTTONS_WORK_WHEN_OFF: Final = "buttons_work_when_off"
+# Unit the heat pump itself shows and steps its setpoint in ("°C" or "°F").
+OPT_TEMP_UNIT: Final = "temperature_unit"
+
+CELSIUS: Final = "°C"
+FAHRENHEIT: Final = "°F"
+# Setpoint range / step defaults per display unit.
+UNIT_DEFAULTS: Final = {
+    CELSIUS: {"min_temp": 16.0, "max_temp": 30.0, "temp_step": 1.0},
+    FAHRENHEIT: {"min_temp": 61.0, "max_temp": 86.0, "temp_step": 1.0},
+}
 
 DEFAULT_NAME: Final = "Kitchen heat pump"
 
@@ -89,6 +99,7 @@ DEFAULT_OPTIONS: Final = {
     OPT_MISMATCH_DURATION: 300,
     OPT_SLEEP_RESET_ON_OFF: True,
     OPT_BUTTONS_WORK_WHEN_OFF: False,
+    OPT_TEMP_UNIT: CELSIUS,
 }
 
 SUPPORTED_HVAC_MODES: Final = ["cool", "heat", "dry", "fan_only", "auto"]

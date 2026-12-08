@@ -96,6 +96,8 @@ class UnitState:
         if key not in self.setpoints:
             # Sensible defaults when nothing is known yet.
             default = 22.0 if mode == "heat" else 24.0
+            if model.max_temp > 45:  # Fahrenheit unit
+                default = 72.0 if mode == "heat" else 75.0
             self.setpoints[key] = model.snap(default)
         return self.setpoints[key]
 

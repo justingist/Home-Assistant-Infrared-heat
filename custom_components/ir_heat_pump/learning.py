@@ -96,7 +96,8 @@ def _weighted_median(values: list[float], weights: list[float]) -> float:
 
 
 def _reached(label: str, temp: float, target: float) -> bool:
-    return temp >= target if label == HEAT else temp <= target
+    # Small tolerance: targets set in °F are converted to °C.
+    return temp >= target - 0.02 if label == HEAT else temp <= target + 0.02
 
 
 def _too_slow(label: str, rate: float) -> bool:

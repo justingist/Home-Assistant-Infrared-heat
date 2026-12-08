@@ -53,8 +53,10 @@ from .const import (
     OPT_SLEEP_RESET_ON_OFF,
     OPT_TEMP_STEP,
     OPT_VERIFY_DELAY,
+    OPT_TEMP_UNIT,
     OPT_VERIFY_RETRIES,
     SUPPORTED_HVAC_MODES,
+    UNIT_DEFAULTS,
 )
 from .planner import parse_list
 
@@ -101,6 +103,23 @@ def _entities_schema() -> vol.Schema:
     )
 
 
+def default_options(system_unit: str) -> dict[str, Any]:
+    """Default options, with the setpoint range in the unit HA is set to."""
+    unit = system_unit if system_unit in UNIT_DEFAULTS else next(iter(UNIT_DEFAULTS))
+    return {**DEFAULT_OPTIONS, OPT_TEMP_UNIT: unit, **UNIT_DEFAULTS[unit]}
+
+
+def _convert_range(user_input: dict[str, Any], old: dict[str, Any]) -> None:
+    """Switching °C/°F with an untouched range converts the range too."""
+    old_unit = old.get(OPT_TEMP_UNIT, DEFAULT_OPTIONS[OPT_TEMP_UNIT])
+    new_unit = user_input.get(OPT_TEMP_UNIT, old_unit)
+    if new_unit == old_unit or new_unit not in UNIT_DEFAULTS:
+        return
+    for key in (OPT_MIN_TEMP, OPT_MAX_TEMP, OPT_TEMP_STEP):
+        if float(user_input[key]) == float(old.get(key, DEFAULT_OPTIONS[key])):
+            user_input[key] = UNIT_DEFAULTS[new_unit][key]
+
+
 def _validate_entities(user_input: dict[str, Any]) -> dict[str, str]:
     errors: dict[str, str] = {}
     if user_input.get(CONF_BTN_TEMP_UP) == user_input.get(CONF_BTN_TEMP_DOWN):
@@ -123,7 +142,8 @@ class HeatPumpConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(user_input[CONF_BTN_POWER])
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
-                    title=user_input[CONF_NAME], data=user_input, options=dict(DEFAULT_OPTIONS)
+                    title=user_input[CONF_NAME], data=user_input,
+                    options=default_options(self.hass.config.units.temperature_unit),
                 )
         suggested = user_input or {CONF_NAME: DEFAULT_NAME, **DEFAULT_ENTITIES}
         return self.async_show_form(
@@ -184,8 +204,13 @@ def _options_schema() -> vol.Schema:
             vol.Required(OPT_SETPOINT_MODES): modes,
             vol.Optional(OPT_NO_FAN_MODES): modes,
             vol.Required(OPT_PER_MODE_SETPOINT): bool,
-            vol.Required(OPT_MIN_TEMP): num(5, 35, 0.5),
-            vol.Required(OPT_MAX_TEMP): num(10, 40, 0.5),
+            vol.Required(OPT_TEMP_UNIT): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=list(UNIT_DEFAULTS), mode=selector.SelectSelectorMode.LIST
+                )
+            ),
+            vol.Required(OPT_MIN_TEMP): num(5, 95, 0.5),
+            vol.Required(OPT_MAX_TEMP): num(10, 104, 0.5),
             vol.Required(OPT_TEMP_STEP): num(0.5, 2, 0.5),
             vol.Required(OPT_PRESS_DELAY): num(0.2, 5, 0.1, "s"),
             vol.Required(OPT_POWER_ON_DELAY): num(0, 15, 0.5, "s"),
@@ -208,7 +233,9 @@ class HeatPumpOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
+        old = {**DEFAULT_OPTIONS, **self.config_entry.options}
         if user_input is not None:
+            _convert_range(user_input, old)
             modes = parse_list(user_input[OPT_MODE_ORDER])
             fans = parse_list(user_input[OPT_FAN_ORDER])
             if not modes or len(set(modes)) != len(modes) or any(
@@ -226,7 +253,7 @@ class HeatPumpOptionsFlow(OptionsFlow):
                 user_input.setdefault(OPT_NO_FAN_MODES, [])
                 return self.async_create_entry(data=user_input)
 
-        current = {**DEFAULT_OPTIONS, **self.config_entry.options, **(user_input or {})}
+        current = {**old, **(user_input or {})}
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(_options_schema(), current),

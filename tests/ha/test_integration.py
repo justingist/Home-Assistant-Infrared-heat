@@ -19,6 +19,7 @@ from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from custom_components.ir_heat_pump.const import (
     DEFAULT_ENTITIES,
@@ -26,6 +27,7 @@ from custom_components.ir_heat_pump.const import (
     DOMAIN,
     OPT_POWER_ON_DELAY,
     OPT_PRESS_DELAY,
+    OPT_TEMP_UNIT,
 )
 
 CLIMATE = "climate.kitchen_heat_pump"
@@ -42,8 +44,8 @@ def _btn(name: str) -> str:
     return f"button.ha_kitchen_infrared_heat_pump_{name}"
 
 
-async def _setup(hass: HomeAssistant):
-    hass.states.async_set(TEMP, "18.0", {"unit_of_measurement": "°C"})
+async def _setup(hass: HomeAssistant, temp: str = "18.0", temp_unit: str = "°C", **options):
+    hass.states.async_set(TEMP, temp, {"unit_of_measurement": temp_unit})
     hass.states.async_set(POWER, "1.0", {"unit_of_measurement": "W"})
     for door in DEFAULT_ENTITIES["door_sensors"]:
         hass.states.async_set(door, "off")
@@ -52,7 +54,7 @@ async def _setup(hass: HomeAssistant):
         domain=DOMAIN,
         title="Kitchen heat pump",
         data={"name": "Kitchen heat pump", **DEFAULT_ENTITIES},
-        options={**DEFAULT_OPTIONS, OPT_PRESS_DELAY: 0.0, OPT_POWER_ON_DELAY: 0.0},
+        options={**DEFAULT_OPTIONS, OPT_PRESS_DELAY: 0.0, OPT_POWER_ON_DELAY: 0.0, **options},
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -171,7 +173,7 @@ async def test_sync_service_and_estimate(hass: HomeAssistant) -> None:
     result = response[CLIMATE]
     assert result["hvac_mode"] == "heat"
     assert result["minutes"] is None  # nothing learned yet
-    assert result["rate_c_per_hour"]["confidence"] == "none"
+    assert result["rate_per_hour"]["confidence"] == "none"
 
 
 async def test_external_raw_button_press_is_tracked(hass: HomeAssistant) -> None:
@@ -219,3 +221,119 @@ async def test_hvac_action_from_power(hass: HomeAssistant) -> None:
     attrs = hass.states.get(CLIMATE).attributes
     assert attrs["hvac_action"] == "idle"
     assert attrs["water_tank_full"] is True
+
+
+# ------------------------------------------------------------------ Fahrenheit
+FAHRENHEIT_UNIT = {OPT_TEMP_UNIT: "°F", "min_temp": 61.0, "max_temp": 86.0}
+
+
+async def test_config_flow_defaults_to_fahrenheit(hass: HomeAssistant) -> None:
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"name": "Kitchen heat pump", **DEFAULT_ENTITIES}
+    )
+    opts = result["options"]
+    assert (opts[OPT_TEMP_UNIT], opts["min_temp"], opts["max_temp"]) == ("°F", 61.0, 86.0)
+
+
+async def test_fahrenheit_unit_and_sensor(hass: HomeAssistant) -> None:
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    _, calls = await _setup(hass, temp="64.4", temp_unit="°F", **FAHRENHEIT_UNIT)
+    state = hass.states.get(CLIMATE)
+    assert state.attributes["current_temperature"] == 64  # HA shows whole °F
+    assert state.attributes["min_temp"] == 61
+    assert state.attributes["max_temp"] == 86
+
+    await hass.services.async_call(
+        "climate", "set_hvac_mode", {"entity_id": CLIMATE, "hvac_mode": "heat"}, blocking=True
+    )
+    assert hass.states.get(CLIMATE).attributes["temperature"] == 72  # °F default
+    calls.clear()
+    await hass.services.async_call(
+        "climate", "set_temperature", {"entity_id": CLIMATE, "temperature": 75}, blocking=True
+    )
+    # One press per °F.
+    assert [c.data["entity_id"] for c in calls] == [_btn("temp")] * 3
+
+    # Sync numbers and the sync action take °F too.
+    await hass.services.async_call(
+        "number", "set_value",
+        {"entity_id": "number.kitchen_heat_pump_sync_heat_setpoint", "value": 70},
+        blocking=True,
+    )
+    assert hass.states.get(CLIMATE).attributes["temperature"] == 70
+    await hass.services.async_call(
+        DOMAIN, "sync_state", {"entity_id": CLIMATE, "heat_temperature": 68}, blocking=True
+    )
+    assert hass.states.get(CLIMATE).attributes["temperature"] == 68
+    assert hass.states.get(CLIMATE).attributes["heat_setpoint"] == 68
+
+
+async def test_celsius_unit_in_fahrenheit_home(hass: HomeAssistant) -> None:
+    """Heat pump shows °C but Home Assistant is set to °F."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    _, calls = await _setup(hass, temp="64.4", temp_unit="°F")
+    await hass.services.async_call(
+        DOMAIN, "sync_state",
+        {"entity_id": CLIMATE, "power": True, "hvac_mode": "heat", "heat_temperature": 71.6},
+        blocking=True,
+    )
+    state = hass.states.get(CLIMATE)
+    assert state.attributes["temperature"] == 72  # 22 °C shown in °F
+    assert state.attributes["current_temperature"] == 64
+    await hass.services.async_call(
+        "climate", "set_temperature", {"entity_id": CLIMATE, "temperature": 75.2}, blocking=True
+    )
+    # 75.2 °F = 24 °C: two presses of a 1 °C remote.
+    assert [c.data["entity_id"] for c in calls] == [_btn("temp")] * 2
+
+
+async def test_learning_in_fahrenheit(hass: HomeAssistant) -> None:
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    entry, _ = await _setup(hass, temp="64.4", temp_unit="°F", **FAHRENHEIT_UNIT)
+    learner = entry.runtime_data.learner
+    import time
+
+    start = time.time() - 4 * 3600
+    for m in range(3 * 60):  # heat: +1 °C/h, readings arrive in °C internally
+        learner.observe(start + m * 60, round(18.0 + m / 60, 2), "heat", False, power=900)
+    learner.observe(start + 3 * 3600 + 60, 21.0, None, False)
+
+    response = await hass.services.async_call(
+        DOMAIN, "estimate_time_to_temperature",
+        {"entity_id": CLIMATE, "temperature": 68, "from_temperature": 64.4},
+        blocking=True, return_response=True,
+    )
+    result = response[CLIMATE]
+    assert result["temperature_unit"] == "°F"
+    assert result["rate_per_hour"]["rate"] == pytest.approx(1.8, abs=0.2)
+    assert result["minutes"] == pytest.approx(120, rel=0.12)  # 3.6 °F at 1.8 °F/h
+
+    entry.runtime_data._notify()
+    await hass.async_block_till_done()
+    rate = hass.states.get("sensor.kitchen_heat_pump_heating_rate")
+    assert rate.attributes["unit_of_measurement"] == "°F/h"
+    assert float(rate.state) == pytest.approx(1.8, abs=0.2)
+
+
+async def test_switching_unit_converts_setpoints(hass: HomeAssistant) -> None:
+    entry, _ = await _setup(hass)
+    await hass.services.async_call(
+        DOMAIN, "sync_state",
+        {"entity_id": CLIMATE, "power": True, "hvac_mode": "heat", "heat_temperature": 22},
+        blocking=True,
+    )
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**DEFAULT_OPTIONS, **entry.options, OPT_PRESS_DELAY: 0.2, OPT_TEMP_UNIT: "°F"}
+    )
+    assert result["data"]["min_temp"] == 61.0
+    assert result["data"]["max_temp"] == 86.0
+    await hass.async_block_till_done()
+    state = hass.states.get(CLIMATE)
+    # 22 °C -> 71.6 °F, snapped to the remote's 1 °F step; shown in HA's °C.
+    assert entry.runtime_data.target.setpoints["heat"] == 72.0
+    assert state.attributes["temperature"] == pytest.approx(22.2, abs=0.1)

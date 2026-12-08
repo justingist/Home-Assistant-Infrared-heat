@@ -32,6 +32,11 @@ plug, and learns how quickly the kitchen warms up and cools down so it can tell 
 > use **Reconfigure** on the integration and swap them.
 
 4. Open **Configure** (options) and check how *your* unit behaves:
+   * **Temperature unit shown on the heat pump** – °C or °F, whatever the unit's own
+     display uses (each temp press moves 1 of these). It starts as Home Assistant's
+     unit. The setpoint range and step are in this unit: 16–30 °C or 61–86 °F by
+     default. If you switch the unit and leave the range alone, the range is
+     converted for you.
    * **Mode button order** – the order the MODE button steps through. Watch the
      unit's display while pressing the mode button and write it down, e.g.
      `cool, dry, fan_only, heat`. This is the most important setting.
@@ -52,7 +57,7 @@ plug, and learns how quickly the kitchen warms up and cools down so it can tell 
 | `climate.kitchen_heat_pump` | Main control. Mode, setpoint, fan, swing, sleep (preset). Sends IR. |
 | `sensor.…_time_to_target` | Minutes until the room reaches the setpoint (learned). |
 | `sensor.…_target_reached_at` | Clock time the setpoint should be reached. |
-| `sensor.…_heating_rate` / `_cooling_rate` | Learned °C/hour with doors closed; attributes show the rate with a door open and the difference. |
+| `sensor.…_heating_rate` / `_cooling_rate` | Learned °C/h or °F/h (Home Assistant's unit) with doors closed; attributes show the rate with a door open and the difference. |
 | `sensor.…_passive_drift_rate` | How fast the room gains/loses heat with the unit off. |
 | `sensor.…_last_warm_up_cool_down` | Duration of the last session; attributes: start/end temp, kWh, minutes with a door open, what was predicted, and the last 10 sessions. |
 | `binary_sensor.…_compressor` | Compressor running (from the power meter). |
@@ -99,6 +104,21 @@ data:
 * **Water tank full**: low power is not treated as "unit switched off", the climate
   shows `idle`, and learning pauses.
 
+### °C and °F
+
+Three units can differ, and each is handled on its own:
+
+* **The heat pump's display** (option above): setpoints, range and step, and how
+  many presses a change needs.
+* **Home Assistant's unit system**: what you see and type. The thermostat card,
+  the Sync entities and the `sync_state` / `estimate_time_to_temperature` actions
+  convert to and from it, the same way `climate.set_temperature` does.
+* **Each sensor's own unit**: room and outdoor readings are converted using the
+  sensor's `unit_of_measurement`.
+
+Learning is stored in °C, so changing any of these keeps what has been learned. The
+rate sensors show °C/h or °F/h to match Home Assistant.
+
 ### How learning works (the "Nest" part)
 
 Every minute the integration records the room temperature together with the
@@ -133,7 +153,8 @@ data:
 response_variable: eta
 ```
 
-Returns `minutes`, `reachable`, the rate used, confidence and the passive drift.
+Returns `minutes`, `reachable`, the rate used (`rate_per_hour`), confidence and the
+passive drift. Temperatures you pass and get back are in Home Assistant's unit.
 
 **Pre-heat so the kitchen is warm at 07:00:**
 
@@ -196,7 +217,8 @@ automation:
         data:
           message: >
             Kitchen door open while the heat pump is running
-            ({{ state_attr('sensor.kitchen_heat_pump_heating_rate','door_open_effect') }} °C/h slower).
+            ({{ state_attr('sensor.kitchen_heat_pump_heating_rate','door_open_effect') }}
+            {{ state_attr('sensor.kitchen_heat_pump_heating_rate','unit_of_measurement') }} slower).
 ```
 
 ### Dashboard example

@@ -88,7 +88,8 @@ class HeatPumpClimate(HeatPumpEntity, ClimateEntity):
     def __init__(self, controller: HeatPumpController) -> None:
         super().__init__(controller, "climate", None)
         model = controller.model
-        self._attr_temperature_unit = controller.hass.config.units.temperature_unit
+        # The unit the heat pump shows; HA converts for display if it differs.
+        self._attr_temperature_unit = controller.unit
         self._attr_min_temp = model.min_temp
         self._attr_max_temp = model.max_temp
         self._attr_target_temperature_step = model.step
@@ -147,8 +148,11 @@ class HeatPumpClimate(HeatPumpEntity, ClimateEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         c = self.controller
         model = c.model
+        # Extra attributes are not converted by HA, so show them in HA's unit.
         setpoints = {
-            f"{mode}_setpoint": c.target.setpoint(model, mode)
+            f"{mode}_setpoint": _round(
+                c.from_c(c.to_c(c.target.setpoint(model, mode), c.unit))
+            )
             for mode in model.setpoint_modes
             if mode in model.mode_order
         }
@@ -201,6 +205,10 @@ class HeatPumpClimate(HeatPumpEntity, ClimateEntity):
         power = kwargs.get("power")
         if mode == "off":
             power, mode = False, None
+        def device(value: float) -> float:
+            # Service values are in HA's unit, like climate.set_temperature.
+            return c.from_c(c.to_c(float(value)), c.unit)
+
         c.sync(
             power=power,
             mode=mode,
@@ -209,32 +217,39 @@ class HeatPumpClimate(HeatPumpEntity, ClimateEntity):
             sleep=kwargs.get("sleep"),
         )
         if "temperature" in kwargs:
-            c.sync(setpoint=kwargs["temperature"])
+            c.sync(setpoint=device(kwargs["temperature"]))
         if "heat_temperature" in kwargs:
-            c.sync(setpoint=kwargs["heat_temperature"], setpoint_mode="heat")
+            c.sync(setpoint=device(kwargs["heat_temperature"]), setpoint_mode="heat")
         if "cool_temperature" in kwargs:
-            c.sync(setpoint=kwargs["cool_temperature"], setpoint_mode="cool")
+            c.sync(setpoint=device(kwargs["cool_temperature"]), setpoint_mode="cool")
         c.mark_in_sync()
 
     async def async_estimate(self, **kwargs: Any) -> dict[str, Any]:
+        # Temperatures in and out are in HA's unit; learning works in °C.
         c = self.controller
-        target = float(kwargs["temperature"])
-        current = kwargs.get("from_temperature", c.room_temperature)
+        target_c = c.to_c(float(kwargs["temperature"]))
+        if "from_temperature" in kwargs:
+            current_c = c.to_c(float(kwargs["from_temperature"]))
+        else:
+            current_c = c.room_temperature_c
         label = kwargs.get("hvac_mode")
-        if label is None and current is not None:
-            label = LABEL_HEAT if target > current else LABEL_COOL
+        if label is None and current_c is not None:
+            label = LABEL_HEAT if target_c > current_c else LABEL_COOL
         label = label or LABEL_HEAT
-        minutes, est = c.estimate_minutes(label, target, current, kwargs.get("doors_open"))
+        minutes, est = c.estimate_minutes(
+            label, target_c, current_c, kwargs.get("doors_open")
+        )
         passive = c.estimate_rate(LABEL_OFF, False)
         return {
             "hvac_mode": label,
-            "from_temperature": current,
-            "to_temperature": target,
+            "temperature_unit": c.display_unit,
+            "from_temperature": _round(c.from_c(current_c)),
+            "to_temperature": _round(c.from_c(target_c)),
             "minutes": None if minutes is None else round(minutes, 1),
             "reachable": minutes is not None,
-            "rate_c_per_hour": est.as_dict(),
-            "passive_drift_c_per_hour": passive.as_dict(),
-            "outdoor_temperature": c.outdoor_temperature,
+            "rate_per_hour": _rate_dict(c, est),
+            "passive_drift_per_hour": _rate_dict(c, passive),
+            "outdoor_temperature": _round(c.from_c(c.outdoor_temperature_c)),
         }
 
     async def async_reset_learning(self) -> None:
@@ -242,3 +257,12 @@ class HeatPumpClimate(HeatPumpEntity, ClimateEntity):
 
     async def async_mark_in_sync(self) -> None:
         self.controller.mark_in_sync()
+
+
+def _round(value: float | None, digits: int = 1) -> float | None:
+    return None if value is None else round(value, digits)
+
+
+def _rate_dict(c: HeatPumpController, est: Any) -> dict[str, Any]:
+    """A learned rate converted from °C/h to HA's unit per hour."""
+    return {**est.as_dict(), "rate": round(c.rate_from_c(est.rate), 3)}

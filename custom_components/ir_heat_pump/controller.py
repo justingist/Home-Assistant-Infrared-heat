@@ -10,7 +10,12 @@ import time
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import (
+    ATTR_UNIT_OF_MEASUREMENT,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
 from homeassistant.core import (
     CALLBACK_TYPE,
     Context,
@@ -26,6 +31,14 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_conversion import TemperatureConverter
+
+try:  # HA 2025.x+: temperature differences have their own converter.
+    from homeassistant.util.unit_conversion import TemperatureDeltaConverter
+
+    _convert_delta = TemperatureDeltaConverter.convert
+except ImportError:  # older Home Assistant
+    _convert_delta = TemperatureConverter.convert_interval
 
 from .const import (
     BTN_POWER,
@@ -33,6 +46,7 @@ from .const import (
     BTN_SPEED,
     BTN_SWING,
     BUTTON_CONF_MAP,
+    CELSIUS,
     CONF_DOOR_SENSORS,
     CONF_ENERGY_SENSOR,
     CONF_HUMIDITY_SENSOR,
@@ -62,6 +76,7 @@ from .const import (
     OPT_SETPOINT_MODES,
     OPT_SLEEP_RESET_ON_OFF,
     OPT_TEMP_STEP,
+    OPT_TEMP_UNIT,
     OPT_VERIFY_DELAY,
     OPT_VERIFY_RETRIES,
     STORAGE_VERSION,
@@ -84,6 +99,8 @@ class HeatPumpController:
         self.conf: dict[str, Any] = dict(entry.data)
         self.opts: dict[str, Any] = {**DEFAULT_OPTIONS, **entry.options}
         self.name: str = self.conf.get(CONF_NAME) or entry.title
+        # Unit the heat pump shows; setpoints are kept in it. Learning is in °C.
+        self.unit: str = self.opts.get(OPT_TEMP_UNIT) or CELSIUS
 
         self.model = RemoteModel(
             mode_order=parse_list(self.opts[OPT_MODE_ORDER]),
@@ -126,10 +143,11 @@ class HeatPumpController:
     # ------------------------------------------------------------- lifecycle
     async def async_setup(self) -> None:
         data = await self._store.async_load() or {}
+        stored_unit = data.get("unit", CELSIUS)
         if data.get("assumed"):
-            self.assumed = normalise(UnitState.from_dict(data["assumed"]), self.model)
+            self.assumed = self._restore_state(data["assumed"], stored_unit)
         if data.get("target"):
-            self.target = normalise(UnitState.from_dict(data["target"]), self.model)
+            self.target = self._restore_state(data["target"], stored_unit)
         else:
             self.target = self.assumed.copy()
         self.learner = ThermalLearner(data.get("learning"))
@@ -167,6 +185,16 @@ class HeatPumpController:
             )
         )
 
+    def _restore_state(self, data: dict[str, Any], stored_unit: str) -> UnitState:
+        state = UnitState.from_dict(data)
+        if stored_unit != self.unit:
+            # The display unit was switched between °C and °F.
+            state.setpoints = {
+                k: TemperatureConverter.convert(v, stored_unit, self.unit)
+                for k, v in state.setpoints.items()
+            }
+        return normalise(state, self.model)
+
     async def async_unload(self) -> None:
         for unsub in self._unsubs:
             unsub()
@@ -177,6 +205,7 @@ class HeatPumpController:
 
     def _data_to_save(self) -> dict[str, Any]:
         return {
+            "unit": self.unit,
             "assumed": self.assumed.as_dict(),
             "target": self.target.as_dict(),
             "learning": self.learner.as_dict(),
@@ -215,17 +244,56 @@ class HeatPumpController:
         except ValueError:
             return None
 
+    def _temp_c(self, entity_id: str | None) -> float | None:
+        """A temperature sensor reading in °C, whatever unit the sensor uses."""
+        value = self._float(entity_id)
+        if value is None:
+            return None
+        state = self.hass.states.get(entity_id)
+        unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) if state else None
+        if unit not in TemperatureConverter.VALID_UNITS:
+            unit = self.hass.config.units.temperature_unit
+        return TemperatureConverter.convert(value, unit, CELSIUS)
+
+    # --- unit helpers
+    @property
+    def display_unit(self) -> str:
+        """The temperature unit Home Assistant is set to."""
+        return self.hass.config.units.temperature_unit
+
+    def to_c(self, value: float | None, unit: str | None = None) -> float | None:
+        if value is None:
+            return None
+        return TemperatureConverter.convert(value, unit or self.display_unit, CELSIUS)
+
+    def from_c(self, value: float | None, unit: str | None = None) -> float | None:
+        if value is None:
+            return None
+        return TemperatureConverter.convert(value, CELSIUS, unit or self.display_unit)
+
+    def rate_from_c(self, rate: float | None) -> float | None:
+        """Convert a °C/h rate (a temperature difference) to the display unit."""
+        if rate is None:
+            return None
+        return _convert_delta(rate, CELSIUS, self.display_unit)
+
+    @property
+    def room_temperature_c(self) -> float | None:
+        return self._temp_c(self.conf.get(CONF_TEMP_SENSOR))
+
     @property
     def room_temperature(self) -> float | None:
-        return self._float(self.conf.get(CONF_TEMP_SENSOR))
+        """Room temperature in the heat pump's unit (used by the climate entity)."""
+        temp = self.room_temperature_c
+        return None if temp is None else round(self.from_c(temp, self.unit), 2)
 
     @property
     def room_humidity(self) -> float | None:
         return self._float(self.conf.get(CONF_HUMIDITY_SENSOR))
 
     @property
-    def outdoor_temperature(self) -> float | None:
-        return self._float(self.conf.get(CONF_OUTDOOR_SENSOR))
+    def outdoor_temperature_c(self) -> float | None:
+        return self._temp_c(self.conf.get(CONF_OUTDOOR_SENSOR))
 
     @property
     def power_w(self) -> float | None:
@@ -523,10 +591,10 @@ class HeatPumpController:
         label, reason = self._learning_label()
         self.learner.observe(
             ts,
-            self.room_temperature,
+            self.room_temperature_c,
             label,
             self.doors_open,
-            outdoor=self.outdoor_temperature,
+            outdoor=self.outdoor_temperature_c,
             power=self.power_w,
             reason=reason,
         )
@@ -569,22 +637,29 @@ class HeatPumpController:
         if mode in (LABEL_HEAT, LABEL_COOL):
             return mode
         if mode == "auto":
-            temp, setpoint = self.room_temperature, self.target_setpoint
+            temp, setpoint = self.room_temperature_c, self.target_setpoint_c
             if temp is not None and setpoint is not None:
                 return LABEL_HEAT if temp < setpoint else LABEL_COOL
         return None
 
     @property
     def target_setpoint(self) -> float | None:
+        """Setpoint in the heat pump's own unit."""
         return self.target.setpoint(self.model)
 
+    @property
+    def target_setpoint_c(self) -> float | None:
+        setpoint = self.target_setpoint
+        return None if setpoint is None else round(self.to_c(setpoint, self.unit), 3)
+
     def estimate_rate(self, label: str, doors_open: bool | None = None) -> RateEstimate:
+        """Learned rate in °C/h."""
         return self.learner.estimate(
             time.time(),
             label,
             self.doors_open if doors_open is None else doors_open,
-            self.room_temperature,
-            self.outdoor_temperature,
+            self.room_temperature_c,
+            self.outdoor_temperature_c,
         )
 
     def estimate_minutes(
@@ -594,7 +669,8 @@ class HeatPumpController:
         current: float | None = None,
         doors_open: bool | None = None,
     ) -> tuple[float | None, RateEstimate]:
-        current = self.room_temperature if current is None else current
+        """Minutes to get from current to target; both in °C."""
+        current = self.room_temperature_c if current is None else current
         if current is None:
             return None, RateEstimate(0.0, 0, "none")
         return self.learner.minutes_to(
@@ -603,13 +679,13 @@ class HeatPumpController:
             current,
             target,
             self.doors_open if doors_open is None else doors_open,
-            self.outdoor_temperature,
+            self.outdoor_temperature_c,
         )
 
     @property
     def minutes_to_target(self) -> float | None:
         label = self.active_label
-        setpoint = self.target_setpoint
+        setpoint = self.target_setpoint_c
         if label is None or setpoint is None:
             return None
         minutes, _ = self.estimate_minutes(label, setpoint)
@@ -619,8 +695,8 @@ class HeatPumpController:
     def _check_session_trigger(self) -> None:
         """Start/restart/stop a warm-up or cool-down session after changes."""
         label = self.active_label
-        setpoint = self.target_setpoint
-        temp = self.room_temperature
+        setpoint = self.target_setpoint_c
+        temp = self.room_temperature_c
         session = self.learner.session
         if session is not None:
             if label != session["mode"] or setpoint != session["target"]:
@@ -638,13 +714,13 @@ class HeatPumpController:
     def _check_session_progress(self) -> None:
         if self.learner.session is None:
             return
-        if self.learner.session_reached(self.room_temperature):
+        if self.learner.session_reached(self.room_temperature_c):
             self._end_session("reached")
 
     @callback
     def _end_session(self, outcome: str) -> None:
         record = self.learner.end_session(
-            time.time(), self.room_temperature, self.energy_kwh, outcome
+            time.time(), self.room_temperature_c, self.energy_kwh, outcome
         )
         if record is not None:
             self.last_session = record

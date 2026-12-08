@@ -30,16 +30,17 @@ sync_state:
         boolean:
     temperature:
       name: Setpoint of the current mode
+      description: In Home Assistant's temperature unit (°C or °F).
       selector:
-        number: {min: 5, max: 40, step: 0.5, mode: box}
+        number: {min: 0, max: 110, step: 0.5, mode: box}
     heat_temperature:
       name: Heat setpoint
       selector:
-        number: {min: 5, max: 40, step: 0.5, mode: box}
+        number: {min: 0, max: 110, step: 0.5, mode: box}
     cool_temperature:
       name: Cool setpoint
       selector:
-        number: {min: 5, max: 40, step: 0.5, mode: box}
+        number: {min: 0, max: 110, step: 0.5, mode: box}
 estimate_time_to_temperature:
   name: Estimate time to temperature
   description: How many minutes the unit needs to bring the room to a temperature, based on what it has learned.
@@ -50,9 +51,10 @@ estimate_time_to_temperature:
   fields:
     temperature:
       name: Target temperature
+      description: In Home Assistant's temperature unit (°C or °F).
       required: true
       selector:
-        number: {min: 5, max: 40, step: 0.5, mode: box}
+        number: {min: 0, max: 110, step: 0.5, mode: box}
     hvac_mode:
       name: Mode
       description: Defaults to heat if the target is above the room temperature, otherwise cool.
@@ -63,7 +65,7 @@ estimate_time_to_temperature:
       name: Starting temperature
       description: Defaults to the current room temperature.
       selector:
-        number: {min: -10, max: 45, step: 0.1, mode: box}
+        number: {min: -30, max: 120, step: 0.1, mode: box}
     doors_open:
       name: Doors open
       description: Defaults to the current door state.
