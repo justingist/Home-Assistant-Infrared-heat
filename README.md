@@ -1,3 +1,5 @@
+<img src="custom_components/ir_heat_pump/brand/icon@2x.png" alt="IR Heat Pump icon" width="128" align="right">
+
 # IR Heat Pump (one-way remote) for Home Assistant
 
 A custom integration that turns a set of learned IR buttons (power, mode, speed,
@@ -15,17 +17,17 @@ plug, and learns how quickly the kitchen warms up and cools down so it can tell 
    (or add this folder as a custom repository in HACS).
 2. Restart Home Assistant.
 3. **Settings → Devices & services → Add integration → IR Heat Pump**. The form is
-   pre-filled with the kitchen entities:
+   pre-filled with example entity IDs; pick your own entities for each field:
 
 | Field | Entity |
 |---|---|
 | Power / Mode / Speed / Swing / Sleep / Timer | `button.ha_kitchen_infrared_heat_pump_*` |
 | Temperature **up** | `button.ha_kitchen_infrared_heat_pump_temp` |
 | Temperature **down** | `button.ha_kitchen_infrared_heat_pump_temp_2` |
-| Power / energy | `sensor.0xec1bbdfffe3dc9be_power` / `_energy` |
-| Room temperature / humidity | `sensor.0xa4c138a68e54ba18_temperature` / `_humidity` |
-| Water tank full | `binary_sensor.0xa4c138ef8f3b2a03_water_leak` |
-| Doors | `binary_sensor.0xa4c1388e81effea1_contact`, `binary_sensor.0x000d6f000ba72695_contact` |
+| Power / energy | `sensor.heat_pump_plug_power` / `_energy` |
+| Room temperature / humidity | `sensor.kitchen_temperature` / `_humidity` |
+| Water tank full | `binary_sensor.heat_pump_tank_full` |
+| Doors | `binary_sensor.hallway_door_contact`, `binary_sensor.balcony_door_contact` |
 | Outdoor temperature | *optional* – any outdoor sensor or weather-derived sensor; it makes predictions much better |
 
 > I guessed `temp` = up and `temp_2` = down. If the first test goes the wrong way,
@@ -213,8 +215,8 @@ automation:
     triggers:
       - trigger: state
         entity_id:
-          - binary_sensor.0xa4c1388e81effea1_contact
-          - binary_sensor.0x000d6f000ba72695_contact
+          - binary_sensor.hallway_door_contact
+          - binary_sensor.balcony_door_contact
         to: "on"
         for: "00:03:00"
     conditions:

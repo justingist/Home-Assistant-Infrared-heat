@@ -9,5 +9,5 @@
   "iot_class": "assumed_state",
   "issue_tracker": "https://github.com/your-name/ir_heat_pump/issues",
   "requirements": [],
-  "version": "0.1.2"
+  "version": "0.1.3"
 }

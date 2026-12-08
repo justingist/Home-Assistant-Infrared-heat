@@ -111,7 +111,7 @@ DEFAULT_OPTIONS: Final = {
 
 SUPPORTED_HVAC_MODES: Final = ["cool", "heat", "dry", "fan_only", "auto"]
 
-# Defaults matching the kitchen setup this was written for.
+# Example entity IDs used to pre-fill the setup form (replace with your own).
 DEFAULT_ENTITIES: Final = {
     CONF_BTN_POWER: "button.ha_kitchen_infrared_heat_pump_power",
     CONF_BTN_MODE: "button.ha_kitchen_infrared_heat_pump_mode",
@@ -121,14 +121,14 @@ DEFAULT_ENTITIES: Final = {
     CONF_BTN_SWING: "button.ha_kitchen_infrared_heat_pump_swing",
     CONF_BTN_SLEEP: "button.ha_kitchen_infrared_heat_pump_sleep",
     CONF_BTN_TIMER: "button.ha_kitchen_infrared_heat_pump_timer",
-    CONF_POWER_SENSOR: "sensor.0xec1bbdfffe3dc9be_power",
-    CONF_ENERGY_SENSOR: "sensor.0xec1bbdfffe3dc9be_energy",
-    CONF_TEMP_SENSOR: "sensor.0xa4c138a68e54ba18_temperature",
-    CONF_HUMIDITY_SENSOR: "sensor.0xa4c138a68e54ba18_humidity",
-    CONF_TANK_SENSOR: "binary_sensor.0xa4c138ef8f3b2a03_water_leak",
+    CONF_POWER_SENSOR: "sensor.heat_pump_plug_power",
+    CONF_ENERGY_SENSOR: "sensor.heat_pump_plug_energy",
+    CONF_TEMP_SENSOR: "sensor.kitchen_temperature",
+    CONF_HUMIDITY_SENSOR: "sensor.kitchen_humidity",
+    CONF_TANK_SENSOR: "binary_sensor.heat_pump_tank_full",
     CONF_DOOR_SENSORS: [
-        "binary_sensor.0xa4c1388e81effea1_contact",
-        "binary_sensor.0x000d6f000ba72695_contact",
+        "binary_sensor.hallway_door_contact",
+        "binary_sensor.balcony_door_contact",
     ],
 }
 
