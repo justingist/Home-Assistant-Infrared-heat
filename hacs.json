@@ -1,0 +1,5 @@
+{
+  "name": "IR Heat Pump (one-way remote)",
+  "homeassistant": "2025.1.0",
+  "render_readme": true
+}

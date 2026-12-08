@@ -1,0 +1,85 @@
+sync_state:
+  name: Sync state (no IR sent)
+  description: Tell Home Assistant what the unit is really doing after the IR blaster missed a command. Nothing is sent to the unit.
+  target:
+    entity:
+      integration: ir_heat_pump
+      domain: climate
+  fields:
+    power:
+      name: Power
+      selector:
+        boolean:
+    hvac_mode:
+      name: Mode
+      description: Mode the unit is in (or remembers while off). "off" means power off.
+      selector:
+        select:
+          options: ["off", "cool", "heat", "dry", "fan_only", "auto"]
+    fan_mode:
+      name: Fan speed
+      selector:
+        text:
+    swing:
+      name: Swing
+      selector:
+        boolean:
+    sleep:
+      name: Sleep
+      selector:
+        boolean:
+    temperature:
+      name: Setpoint of the current mode
+      selector:
+        number: {min: 5, max: 40, step: 0.5, mode: box}
+    heat_temperature:
+      name: Heat setpoint
+      selector:
+        number: {min: 5, max: 40, step: 0.5, mode: box}
+    cool_temperature:
+      name: Cool setpoint
+      selector:
+        number: {min: 5, max: 40, step: 0.5, mode: box}
+estimate_time_to_temperature:
+  name: Estimate time to temperature
+  description: How many minutes the unit needs to bring the room to a temperature, based on what it has learned.
+  target:
+    entity:
+      integration: ir_heat_pump
+      domain: climate
+  fields:
+    temperature:
+      name: Target temperature
+      required: true
+      selector:
+        number: {min: 5, max: 40, step: 0.5, mode: box}
+    hvac_mode:
+      name: Mode
+      description: Defaults to heat if the target is above the room temperature, otherwise cool.
+      selector:
+        select:
+          options: ["heat", "cool"]
+    from_temperature:
+      name: Starting temperature
+      description: Defaults to the current room temperature.
+      selector:
+        number: {min: -10, max: 45, step: 0.1, mode: box}
+    doors_open:
+      name: Doors open
+      description: Defaults to the current door state.
+      selector:
+        boolean:
+reset_learning:
+  name: Reset learning
+  description: Forget all learned rates and session history.
+  target:
+    entity:
+      integration: ir_heat_pump
+      domain: climate
+mark_in_sync:
+  name: Mark in sync
+  description: Clear the "state may be out of sync" warning.
+  target:
+    entity:
+      integration: ir_heat_pump
+      domain: climate
