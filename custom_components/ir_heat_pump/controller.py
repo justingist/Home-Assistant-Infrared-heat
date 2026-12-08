@@ -45,6 +45,8 @@ from .const import (
     BTN_SLEEP,
     BTN_SPEED,
     BTN_SWING,
+    BTN_TEMP_DOWN,
+    BTN_TEMP_UP,
     BUTTON_CONF_MAP,
     CELSIUS,
     CONF_DOOR_SENSORS,
@@ -76,7 +78,10 @@ from .const import (
     OPT_SETPOINT_MODES,
     OPT_SLEEP_RESET_ON_OFF,
     OPT_TEMP_STEP,
+    OPT_TEMP_MENU_TIMEOUT,
     OPT_TEMP_UNIT,
+    OPT_TEMP_WAKE,
+    OPT_TEMP_WAKE_DELAY,
     OPT_VERIFY_DELAY,
     OPT_VERIFY_RETRIES,
     STORAGE_VERSION,
@@ -134,6 +139,8 @@ class HeatPumpController:
         self._verify_unsub: CALLBACK_TYPE | None = None
         self._verify_retries_left = 0
         self._mismatch_since: float | None = None
+        # Until when (monotonic) the unit's setpoint display is open.
+        self._temp_menu_until: float = 0.0
         self._button_entities: dict[str, str] = {
             conf: btn
             for btn, key in BUTTON_CONF_MAP.items()
@@ -464,6 +471,34 @@ class HeatPumpController:
             "button", "press", {"entity_id": entity_id}, blocking=True, context=context
         )
 
+    # ------------------------------------------------- setpoint display
+    @staticmethod
+    def _is_temp(button: str) -> bool:
+        return button in (BTN_TEMP_UP, BTN_TEMP_DOWN)
+
+    def _temp_menu_open(self) -> bool:
+        return time.monotonic() < self._temp_menu_until
+
+    @callback
+    def _note_press(self, button: str) -> None:
+        """Track whether the setpoint display is open after a press."""
+        if self._is_temp(button):
+            self._temp_menu_until = time.monotonic() + float(
+                self.opts[OPT_TEMP_MENU_TIMEOUT]
+            )
+        else:
+            # Any other button is assumed to close the setpoint display.
+            self._temp_menu_until = 0.0
+
+    def _temp_press_is_wake(self, button: str) -> bool:
+        """True if this temp press only opens the setpoint display."""
+        return (
+            self._is_temp(button)
+            and bool(self.opts[OPT_TEMP_WAKE])
+            and self.assumed.power
+            and not self._temp_menu_open()
+        )
+
     async def _async_apply(self) -> None:
         async with self._lock:
             presses = plan(self.assumed, self.target, self.model)
@@ -473,7 +508,14 @@ class HeatPumpController:
             power_pressed = False
             for index, button in enumerate(presses):
                 try:
+                    if self._temp_press_is_wake(button):
+                        # First press opens the setpoint display without
+                        # changing it; wait for the unit before stepping.
+                        await self._press(button)
+                        self._note_press(button)
+                        await asyncio.sleep(float(self.opts[OPT_TEMP_WAKE_DELAY]))
                     await self._press(button)
+                    self._note_press(button)
                 except Exception as err:  # noqa: BLE001
                     self._flag_uncertain(f"sending {button} failed: {err}")
                     break
@@ -573,6 +615,11 @@ class HeatPumpController:
         button = self._button_entities.get(event.data["entity_id"])
         if button is None:
             return
+        if self._temp_press_is_wake(button):
+            _LOGGER.debug("%s: external %s opened the setpoint display", self.name, button)
+            self._note_press(button)
+            return
+        self._note_press(button)
         _LOGGER.debug("%s: external press of %s, tracking it", self.name, button)
         self.assumed = simulate(self.assumed, button, self.model)
         self.target = simulate(self.target, button, self.model)

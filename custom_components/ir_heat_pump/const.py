@@ -67,6 +67,10 @@ OPT_SLEEP_RESET_ON_OFF: Final = "sleep_resets_on_power_off"
 OPT_BUTTONS_WORK_WHEN_OFF: Final = "buttons_work_when_off"
 # Unit the heat pump itself shows and steps its setpoint in ("°C" or "°F").
 OPT_TEMP_UNIT: Final = "temperature_unit"
+# The first temp up/down press only opens the setpoint display.
+OPT_TEMP_WAKE: Final = "temp_first_press_opens_menu"
+OPT_TEMP_WAKE_DELAY: Final = "temp_menu_open_delay"
+OPT_TEMP_MENU_TIMEOUT: Final = "temp_menu_timeout"
 
 CELSIUS: Final = "°C"
 FAHRENHEIT: Final = "°F"
@@ -100,6 +104,9 @@ DEFAULT_OPTIONS: Final = {
     OPT_SLEEP_RESET_ON_OFF: True,
     OPT_BUTTONS_WORK_WHEN_OFF: False,
     OPT_TEMP_UNIT: CELSIUS,
+    OPT_TEMP_WAKE: True,
+    OPT_TEMP_WAKE_DELAY: 1.5,
+    OPT_TEMP_MENU_TIMEOUT: 4.0,
 }
 
 SUPPORTED_HVAC_MODES: Final = ["cool", "heat", "dry", "fan_only", "auto"]

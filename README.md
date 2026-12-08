@@ -43,6 +43,13 @@ plug, and learns how quickly the kitchen warms up and cools down so it can tell 
    * **Fan speed order** – e.g. `low, medium, high` (or `auto, low, high`).
    * **Unit remembers a separate setpoint per mode** – most portable units keep e.g.
      22 °C for heat and 24 °C for cool. Turn off if there is one shared setpoint.
+   * **First temp up/down press only opens the setpoint display** – on by default.
+     Before changing the setpoint the integration sends one extra temp press to
+     open the display, waits (**Wait after opening the setpoint display**, 1.5 s),
+     then sends the real presses. If more temp changes follow before the display
+     closes (**Setpoint display closes this long after the last temp press**, 4 s),
+     no extra press is sent. If your setpoint changes by one step too many or too
+     few, adjust these two times or turn this off.
    * **Buttons work while off** – usually off: only POWER does anything on standby.
    * **Power thresholds** – default 15 W = "on" (fan running), 250 W = "compressor
      running". Look at the power sensor history in fan-only and in heat to tune.
@@ -90,7 +97,8 @@ data:
 ### How it stays correct
 
 * Every command is planned from the assumed state: e.g. off/cool → heat 23 °C is
-  `power, mode×3, temp+` with configurable delays between presses.
+  `power, mode×3, temp+ (opens the setpoint display), pause, temp+` with
+  configurable delays between presses.
 * Changes made while the unit is off (e.g. new heat setpoint) are kept and applied
   on the next power-on.
 * **Power is verified** with the plug: 90 s after a power press the meter is checked.

@@ -28,6 +28,8 @@ from custom_components.ir_heat_pump.const import (
     OPT_POWER_ON_DELAY,
     OPT_PRESS_DELAY,
     OPT_TEMP_UNIT,
+    OPT_TEMP_WAKE,
+    OPT_TEMP_WAKE_DELAY,
 )
 
 CLIMATE = "climate.kitchen_heat_pump"
@@ -54,13 +56,24 @@ async def _setup(hass: HomeAssistant, temp: str = "18.0", temp_unit: str = "°C"
         domain=DOMAIN,
         title="Kitchen heat pump",
         data={"name": "Kitchen heat pump", **DEFAULT_ENTITIES},
-        options={**DEFAULT_OPTIONS, OPT_PRESS_DELAY: 0.0, OPT_POWER_ON_DELAY: 0.0, **options},
+        options={
+            **DEFAULT_OPTIONS,
+            OPT_PRESS_DELAY: 0.0,
+            OPT_POWER_ON_DELAY: 0.0,
+            OPT_TEMP_WAKE_DELAY: 0.0,
+            **options,
+        },
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     calls = async_mock_service(hass, "button", "press")
     return entry, calls
+
+
+def _close_temp_menu(entry) -> None:
+    """Pretend the unit's setpoint display has timed out."""
+    entry.runtime_data._temp_menu_until = 0.0
 
 
 async def _flush(hass: HomeAssistant) -> None:
@@ -90,7 +103,7 @@ async def test_options_flow_validates(hass: HomeAssistant) -> None:
 
 
 async def test_heat_command_presses_buttons(hass: HomeAssistant) -> None:
-    _, calls = await _setup(hass)
+    entry, calls = await _setup(hass)
     state = hass.states.get(CLIMATE)
     assert state is not None
     assert state.state == "off"
@@ -108,6 +121,7 @@ async def test_heat_command_presses_buttons(hass: HomeAssistant) -> None:
     assert entities == [
         _btn("power"),
         _btn("mode"), _btn("mode"), _btn("mode"),
+        _btn("temp"),  # opens the setpoint display
         _btn("temp"), _btn("temp"),
     ]
     state = hass.states.get(CLIMATE)
@@ -115,13 +129,21 @@ async def test_heat_command_presses_buttons(hass: HomeAssistant) -> None:
     assert state.attributes["temperature"] == 24
     assert state.attributes["pending_ir"] is False
 
-    # Lowering the setpoint presses temp down.
+    # A moment later, while the display is still open: no extra press.
+    calls.clear()
+    await hass.services.async_call(
+        "climate", "set_temperature", {"entity_id": CLIMATE, "temperature": 25}, blocking=True
+    )
+    assert [c.data["entity_id"] for c in calls] == [_btn("temp")]
+
+    # Later, once the display has closed, lowering it opens the display first.
+    _close_temp_menu(entry)
     calls.clear()
     await hass.services.async_call(
         "climate", "set_temperature", {"entity_id": CLIMATE, "temperature": 23}, blocking=True
     )
     await _flush(hass)
-    assert [c.data["entity_id"] for c in calls] == [_btn("temp_2")]
+    assert [c.data["entity_id"] for c in calls] == [_btn("temp_2")] * 3
 
 
 async def test_sync_entities_send_nothing(hass: HomeAssistant) -> None:
@@ -150,7 +172,7 @@ async def test_sync_entities_send_nothing(hass: HomeAssistant) -> None:
         "climate", "set_temperature", {"entity_id": CLIMATE, "temperature": 22}, blocking=True
     )
     await _flush(hass)
-    assert [c.data["entity_id"] for c in calls] == [_btn("temp")]
+    assert [c.data["entity_id"] for c in calls] == [_btn("temp")] * 2
 
 
 async def test_sync_service_and_estimate(hass: HomeAssistant) -> None:
@@ -255,8 +277,8 @@ async def test_fahrenheit_unit_and_sensor(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         "climate", "set_temperature", {"entity_id": CLIMATE, "temperature": 75}, blocking=True
     )
-    # One press per °F.
-    assert [c.data["entity_id"] for c in calls] == [_btn("temp")] * 3
+    # One press to open the display, then one per °F.
+    assert [c.data["entity_id"] for c in calls] == [_btn("temp")] * 4
 
     # Sync numbers and the sync action take °F too.
     await hass.services.async_call(
@@ -287,8 +309,8 @@ async def test_celsius_unit_in_fahrenheit_home(hass: HomeAssistant) -> None:
     await hass.services.async_call(
         "climate", "set_temperature", {"entity_id": CLIMATE, "temperature": 75.2}, blocking=True
     )
-    # 75.2 °F = 24 °C: two presses of a 1 °C remote.
-    assert [c.data["entity_id"] for c in calls] == [_btn("temp")] * 2
+    # 75.2 °F = 24 °C: open the display, then two presses of a 1 °C remote.
+    assert [c.data["entity_id"] for c in calls] == [_btn("temp")] * 3
 
 
 async def test_learning_in_fahrenheit(hass: HomeAssistant) -> None:
@@ -337,3 +359,33 @@ async def test_switching_unit_converts_setpoints(hass: HomeAssistant) -> None:
     # 22 °C -> 71.6 °F, snapped to the remote's 1 °F step; shown in HA's °C.
     assert entry.runtime_data.target.setpoints["heat"] == 72.0
     assert state.attributes["temperature"] == pytest.approx(22.2, abs=0.1)
+
+
+# ------------------------------------------------------- setpoint display
+async def test_temp_wake_press_can_be_turned_off(hass: HomeAssistant) -> None:
+    _, calls = await _setup(hass, **{OPT_TEMP_WAKE: False})
+    await hass.services.async_call(
+        DOMAIN, "sync_state",
+        {"entity_id": CLIMATE, "power": True, "hvac_mode": "heat", "heat_temperature": 22},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        "climate", "set_temperature", {"entity_id": CLIMATE, "temperature": 24}, blocking=True
+    )
+    assert [c.data["entity_id"] for c in calls] == [_btn("temp")] * 2
+
+
+async def test_external_temp_press_opens_display_first(hass: HomeAssistant) -> None:
+    await _setup(hass)
+    await hass.services.async_call(
+        DOMAIN, "sync_state",
+        {"entity_id": CLIMATE, "power": True, "hvac_mode": "heat", "heat_temperature": 22},
+        blocking=True,
+    )
+    hass.states.async_set(_btn("temp"), "unknown")  # never pressed yet
+    await hass.async_block_till_done()
+    for minute in range(3):  # three outside presses of the raw temp-up button
+        hass.states.async_set(_btn("temp"), f"2026-01-01T00:0{minute}:00+00:00")
+        await hass.async_block_till_done()
+    # The first only opened the display.
+    assert hass.states.get(CLIMATE).attributes["temperature"] == 24
